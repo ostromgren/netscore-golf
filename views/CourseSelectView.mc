@@ -10,7 +10,8 @@ class CourseSelectView extends WatchUi.View {
     var _roundHoles as Number = 9;
     var _loopA as Number = -1;
     var _loopB as Number = -1;
-    var _handicap as Number = 18;
+    var _handicapIndexTenths as Number = 200;
+    var _playingHandicap as Number = 18;
     var _selectedField as Number = 0;
     var _screenWidth as Number = 0;
     var _screenHeight as Number = 0;
@@ -22,7 +23,8 @@ class CourseSelectView extends WatchUi.View {
 
     function initialize(configuration as Dictionary) {
         View.initialize();
-        _handicap = NetScoreGolf.getLastHandicap();
+        _handicapIndexTenths = NetScoreGolf.getLastHandicapIndexTenths();
+        _playingHandicap = NetScoreGolf.getLastPlayingHandicap();
         _marqueeTimer = new Timer.Timer();
         _courses = configuration["courses"] as Array;
         _errors = configuration["errors"] as Array;
@@ -130,15 +132,61 @@ class CourseSelectView extends WatchUi.View {
     }
 
     function drawHandicapControls(dc as Dc, centerX as Number, y as Number) as Void {
-        var handicapText = (_handicap < 0) ?
-            "+" + (-_handicap).format("%d") : _handicap.format("%d");
+        var handicapText = "";
+        var label = "PHCP ";
+        var absoluteHandicap = 0;
+        if (isHandicapIndexMode()) {
+            absoluteHandicap = (_handicapIndexTenths < 0) ?
+                0 - _handicapIndexTenths : _handicapIndexTenths;
+            handicapText = (absoluteHandicap / 10).format("%d") +
+                "." + (absoluteHandicap % 10).format("%d");
+            if (_handicapIndexTenths < 0) {
+                handicapText = "+" + handicapText;
+            }
+            label = "HCP ";
+        } else {
+            absoluteHandicap = (_playingHandicap < 0) ?
+                0 - _playingHandicap : _playingHandicap;
+            handicapText = absoluteHandicap.format("%d");
+            if (_playingHandicap < 0) {
+                handicapText = "+" + handicapText;
+            }
+        }
         dc.drawText(_screenWidth * 25 / 100, y, Graphics.FONT_MEDIUM, "-",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         dc.drawText(centerX, y, Graphics.FONT_XTINY,
-            "PHCP " + handicapText,
+            label + handicapText,
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
         dc.drawText(_screenWidth * 75 / 100, y, Graphics.FONT_MEDIUM, "+",
             Graphics.TEXT_JUSTIFY_CENTER | Graphics.TEXT_JUSTIFY_VCENTER);
+    }
+
+    function getHandicapCalculation() as Dictionary? {
+        if (_courses.size() == 0 || _courseIndex >= _courses.size()) {
+            return null;
+        }
+        var loops = (_courses[_courseIndex] as Dictionary)["loops"] as Array;
+        if (_loopA < 0 || _loopA >= loops.size()) {
+            return null;
+        }
+        var loopB = null as Dictionary?;
+        if (_loopB >= 0 && _loopB < loops.size()) {
+            loopB = loops[_loopB] as Dictionary;
+        }
+        return NetScoreGolf.calculateRoundHandicap(
+            _handicapIndexTenths,
+            loops[_loopA] as Dictionary,
+            loopB,
+            _roundHoles
+        );
+    }
+
+    function isHandicapIndexMode() as Boolean {
+        var calculation = getHandicapCalculation();
+        if (calculation == null) {
+            return false;
+        }
+        return (calculation as Dictionary)["configured"] as Boolean;
     }
 
     function advanceMarquee() as Void {
@@ -289,14 +337,24 @@ class CourseSelectView extends WatchUi.View {
                 var loops = (_courses[_courseIndex] as Dictionary)["loops"] as Array;
                 var start = (_loopB < 0) ? 0 : (_loopB + delta + loops.size()) % loops.size();
                 _loopB = findSecondLoop(start);
-            } else if (field == 4) {
-                _handicap += delta;
-                if (_handicap < -54) {
-                    _handicap = -54;
-                } else if (_handicap > 54) {
-                    _handicap = 54;
+            } else if (field == 4 && delta != 0) {
+                if (isHandicapIndexMode()) {
+                    _handicapIndexTenths += delta;
+                    if (_handicapIndexTenths < -540) {
+                        _handicapIndexTenths = -540;
+                    } else if (_handicapIndexTenths > 540) {
+                        _handicapIndexTenths = 540;
+                    }
+                    NetScoreGolf.saveLastHandicapIndexTenths(_handicapIndexTenths);
+                } else {
+                    _playingHandicap += delta;
+                    if (_playingHandicap < -54) {
+                        _playingHandicap = -54;
+                    } else if (_playingHandicap > 54) {
+                        _playingHandicap = 54;
+                    }
+                    NetScoreGolf.saveLastPlayingHandicap(_playingHandicap);
                 }
-                NetScoreGolf.saveLastHandicap(_handicap);
             }
         }
 
@@ -362,7 +420,21 @@ class CourseSelectView extends WatchUi.View {
             }
         }
 
-        var round = NetScoreGolf.createRound(course, loopA, loopB, _roundHoles, _handicap);
+        var calculation = NetScoreGolf.calculateRoundHandicap(
+            _handicapIndexTenths,
+            loopA,
+            loopB,
+            _roundHoles
+        );
+        var playingHandicap = (calculation["configured"] as Boolean) ?
+            calculation["handicap"] as Number : _playingHandicap;
+        var round = NetScoreGolf.createRound(
+            course,
+            loopA,
+            loopB,
+            _roundHoles,
+            playingHandicap
+        );
         var activeView = new ActiveHoleView(round);
         WatchUi.switchToView(
             activeView,

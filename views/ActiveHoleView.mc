@@ -100,7 +100,7 @@ class ActiveHoleView extends WatchUi.View {
 
     function syncMarqueeTimer() as Void {
         if (_needsMarquee && !_marqueeRunning) {
-            _marqueeTimer.start(method(:advanceMarquee), 100, true);
+            _marqueeTimer.start(method(:advanceMarquee), 200, true);
             _marqueeRunning = true;
         } else if (!_needsMarquee && _marqueeRunning) {
             _marqueeTimer.stop();
@@ -178,7 +178,7 @@ class ActiveHoleView extends WatchUi.View {
             } else if (x > _screenWidth * 55 / 100) {
                 adjustStrokes(1);
             }
-        } else if (relativeY >= 88) {
+        } else if (relativeY >= 80) {
             if (x < _screenWidth / 2) {
                 previousHole();
             } else {

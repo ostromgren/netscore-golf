@@ -10,8 +10,8 @@
     <string id="Course8NameTitle">Course 8 name</string>
     <string id="Course9NameTitle">Course 9 name</string>
     <string id="Course10NameTitle">Course 10 name</string>
-    <string id="LoopATitle">Loop A (name|par-index list)</string>
-    <string id="LoopBTitle">Loop B (name|par-index list)</string>
-    <string id="LoopCTitle">Loop C (name|par-index list)</string>
-    <string id="LoopDTitle">Loop D (name|par-index list)</string>
+    <string id="LoopATitle">Loop A (name|par-index list|Slope|CR)</string>
+    <string id="LoopBTitle">Loop B (name|par-index list|Slope|CR)</string>
+    <string id="LoopCTitle">Loop C (name|par-index list|Slope|CR)</string>
+    <string id="LoopDTitle">Loop D (name|par-index list|Slope|CR)</string>
 </strings>

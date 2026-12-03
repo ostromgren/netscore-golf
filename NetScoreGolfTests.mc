@@ -1,4 +1,5 @@
 import Toybox.Lang;
+import Toybox.Application.Storage;
 import Toybox.Test;
 
 function assertOutIndexes(loop as Dictionary, expectedIndexes as Array) as Void {
@@ -88,6 +89,166 @@ function testLastHandicapPersists(logger as Test.Logger) as Boolean {
     Test.assertEqual(NetScoreGolf.getLastHandicap(), -1);
     NetScoreGolf.saveLastHandicap(18);
     Test.assertEqual(NetScoreGolf.getLastHandicap(), 18);
+    return true;
+}
+
+(:test)
+function testCourseHandicapCalculationAndRounding(logger as Test.Logger) as Boolean {
+    Test.assertEqual(
+        ScoreCalculator.calculateCourseHandicap(180, 1300, 736, 72),
+        22
+    );
+    Test.assertEqual(
+        ScoreCalculator.calculateCourseHandicap(180, 1300, 740, 72),
+        23
+    );
+    Test.assertEqual(ScoreCalculator.roundToNearest(223, 10), 22);
+    Test.assertEqual(ScoreCalculator.roundToNearest(225, 10), 23);
+    Test.assertEqual(ScoreCalculator.roundToNearest(-223, 10), -22);
+    Test.assertEqual(ScoreCalculator.roundToNearest(-225, 10), -23);
+    return true;
+}
+
+(:test)
+function testKarlstadCourseHandicapMatchesPublishedTables(logger as Test.Logger) as Boolean {
+    var holeList =
+        "4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9," +
+        "4-10,4-11,4-12,4-13,4-14,4-15,4-16,4-17,4-18";
+    var gulBlaBlue = NetScoreGolf.parseLoopSetting(
+        "Gul-Bla Blue|" + holeList + "|118|70.0"
+    );
+    var gulRodYellow = NetScoreGolf.parseLoopSetting(
+        "Gul-Rod Yellow|" + holeList + "|120|71.7"
+    );
+    var blaRodRed = NetScoreGolf.parseLoopSetting(
+        "Bla-Rod Red|" + holeList + "|117|66.9"
+    );
+    Test.assert(gulBlaBlue != null);
+    Test.assert(gulRodYellow != null);
+    Test.assert(blaRodRed != null);
+
+    var gulBlaResult = NetScoreGolf.calculateRoundHandicap(
+        200, gulBlaBlue as Dictionary, null as Dictionary?, 18
+    );
+    var gulRodResult = NetScoreGolf.calculateRoundHandicap(
+        200, gulRodYellow as Dictionary, null as Dictionary?, 18
+    );
+    var blaRodResult = NetScoreGolf.calculateRoundHandicap(
+        200, blaRodRed as Dictionary, null as Dictionary?, 18
+    );
+    Test.assertEqual(gulBlaResult["handicap"], 19);
+    Test.assertEqual(gulRodResult["handicap"], 21);
+    Test.assertEqual(blaRodResult["handicap"], 16);
+    return true;
+}
+
+(:test)
+function testHandicapIndexTenthsPersist(logger as Test.Logger) as Boolean {
+    Storage.deleteValue("lastHandicapIndexTenths");
+    NetScoreGolf.saveLastPlayingHandicap(23);
+    Test.assertEqual(NetScoreGolf.getLastHandicapIndexTenths(), 200);
+    Test.assertEqual(NetScoreGolf.getLastPlayingHandicap(), 23);
+
+    NetScoreGolf.saveLastHandicapIndexTenths(184);
+    Test.assertEqual(NetScoreGolf.getLastHandicapIndexTenths(), 184);
+    Test.assertEqual(NetScoreGolf.getLastPlayingHandicap(), 23);
+    NetScoreGolf.saveLastHandicapIndexTenths(185);
+    Test.assertEqual(NetScoreGolf.getLastPlayingHandicap(), 23);
+    NetScoreGolf.saveLastHandicapIndexTenths(-5);
+    Test.assertEqual(NetScoreGolf.getLastHandicapIndexTenths(), -5);
+    NetScoreGolf.saveLastPlayingHandicap(-2);
+    Test.assertEqual(NetScoreGolf.getLastPlayingHandicap(), -2);
+    NetScoreGolf.saveLastHandicapIndexTenths(200);
+    return true;
+}
+
+(:test)
+function testLoopSettingsIncludeSlopeAndCourseRating(logger as Test.Logger) as Boolean {
+    var loop = NetScoreGolf.parseLoopSetting(
+        "Blue|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|130|36.4"
+    );
+    Test.assert(loop != null);
+    Test.assertEqual((loop as Dictionary)["slope"], 130);
+    Test.assertEqual((loop as Dictionary)["courseRatingTenths"], 364);
+    Test.assertEqual(NetScoreGolf.parseCourseRatingTenths("36.2"), 362);
+    Test.assertEqual(NetScoreGolf.parseCourseRatingTenths("72"), 720);
+    Test.assertEqual(NetScoreGolf.parseCourseRatingTenths("72.4"), 724);
+    Test.assert(NetScoreGolf.parseLoopSetting(
+        "Blue|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|154|36.4"
+    ) != null);
+    Test.assert(NetScoreGolf.parseLoopSetting(
+        "Blue|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|154|36.45"
+    ) == null);
+    return true;
+}
+
+(:test)
+function testCombinedNineHoleRatingsCalculateRoundHandicap(logger as Test.Logger) as Boolean {
+    var loopA = NetScoreGolf.parseLoopSetting(
+        "A|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|120|36.0"
+    );
+    var loopB = NetScoreGolf.parseLoopSetting(
+        "B|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|130|36.4"
+    );
+    Test.assert(loopA != null);
+    Test.assert(loopB != null);
+
+    var result = NetScoreGolf.calculateRoundHandicap(
+        180,
+        loopA as Dictionary,
+        loopB as Dictionary,
+        18
+    );
+    Test.assertEqual(result["configured"], true);
+    Test.assertEqual(result["handicap"], 20);
+    return true;
+}
+
+(:test)
+function testConfiguredNineHoleRoundUsesNineHoleCourseHandicap(logger as Test.Logger) as Boolean {
+    var loop = NetScoreGolf.parseLoopSetting(
+        "Nine|4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9|120|36.0"
+    );
+    Test.assert(loop != null);
+
+    var handicap = ScoreCalculator.calculateNineHoleCourseHandicap(
+        180,
+        1200,
+        360,
+        36
+    );
+    Test.assertEqual(handicap, 10);
+    var round = NetScoreGolf.createRound(
+        { "name" => "Nine-hole course" },
+        loop as Dictionary,
+        null as Dictionary?,
+        9,
+        handicap
+    );
+    Test.assertEqual(round["handicapHoleCount"], 9);
+    round["strokes"] = [4, 4, 4, 4, 4, 4, 4, 4, 4];
+    NetScoreGolf.completeRound(round);
+    Test.assertEqual(round["totalNetStrokes"], 26);
+    Test.assertEqual(round["totalPoints"], 28);
+    return true;
+}
+
+(:test)
+function testNineHoleRoundRequiresNineHoleRatings(logger as Test.Logger) as Boolean {
+    var holeList = "4-1,4-2,4-3,4-4,4-5,4-6,4-7,4-8,4-9";
+    Test.assert(NetScoreGolf.parseLoopSetting(
+        "Nine|" + holeList + "|118|70.0"
+    ) == null);
+
+    var loop = NetScoreGolf.parseLoopSetting("Nine|" + holeList);
+    Test.assert(loop != null);
+    var result = NetScoreGolf.calculateRoundHandicap(
+        200,
+        loop as Dictionary,
+        null as Dictionary?,
+        9
+    );
+    Test.assertEqual(result["configured"], false);
     return true;
 }
 

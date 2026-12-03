@@ -84,10 +84,57 @@ class NetScoreGolf {
         return 0;
     }
 
+    public static function parseIntegerSetting(
+        value as String,
+        minimum as Number,
+        maximum as Number
+    ) as Number? {
+        for (var candidate = minimum; candidate <= maximum; candidate++) {
+            if (value.equals(candidate.format("%d"))) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    public static function parseCourseRatingTenths(value as String) as Number? {
+        var parts = splitString(value, ".");
+        if (parts.size() < 1 || parts.size() > 2) {
+            return null;
+        }
+        var whole = parseIntegerSetting(parts[0] as String, 25, 90);
+        if (whole == null) {
+            return null;
+        }
+        var tenths = 0;
+        if (parts.size() == 2) {
+            var decimal = parts[1] as String;
+            if (decimal.length() != 1) {
+                return null;
+            }
+            var digit = parseIntegerSetting(decimal, 0, 9);
+            if (digit == null) {
+                return null;
+            }
+            tenths = digit as Number;
+        }
+        return (whole as Number) * 10 + tenths;
+    }
+
+    public static function hasValidCourseRating(
+        courseRatingTenths as Number,
+        totalHoles as Number
+    ) as Boolean {
+        return (totalHoles == 9 &&
+                courseRatingTenths >= 250 && courseRatingTenths <= 550) ||
+            (totalHoles == 18 &&
+                courseRatingTenths >= 500 && courseRatingTenths <= 900);
+    }
+
     public static function describeLoopSettingError(value as String) as String {
         var fields = splitString(value, "|");
-        if (fields.size() != 2) {
-            return "use LoopName|par-index,... or LoopName|par-UT-IN,...";
+        if (fields.size() != 2 && fields.size() != 4) {
+            return "use LoopName|par-index,...|Slope|CR";
         }
         if (fields[0].equals("")) {
             return "loop name is blank";
@@ -145,12 +192,27 @@ class NetScoreGolf {
             }
         }
 
+        if (fields.size() == 4) {
+            if (parseIntegerSetting(fields[2] as String, 55, 155) == null) {
+                return "slope must be from 55 to 155";
+            }
+            var courseRatingTenths =
+                parseCourseRatingTenths(fields[3] as String);
+            if (courseRatingTenths == null ||
+                !hasValidCourseRating(courseRatingTenths as Number, totalHoles)) {
+                return (totalHoles == 9) ?
+                    "9-hole CR must be 25.0 to 55.0" :
+                    "18-hole CR must be 50.0 to 90.0";
+            }
+        }
+
         return "invalid loop data";
     }
 
     public static function parseLoopSetting(value as String) as Dictionary? {
         var fields = splitString(value, "|");
-        if (fields.size() != 2 || fields[0].equals("") || fields[1].equals("")) {
+        if ((fields.size() != 2 && fields.size() != 4) ||
+            fields[0].equals("") || fields[1].equals("")) {
             return null;
         }
 
@@ -216,12 +278,24 @@ class NetScoreGolf {
             }
         }
 
-        return {
+        var loop = {
             "name" => fields[0],
             "totalHoles" => totalHoles,
             "hasInIndexes" => nineHoleHasInIndexes,
             "holes" => holes
         };
+        if (fields.size() == 4) {
+            var slope = parseIntegerSetting(fields[2] as String, 55, 155);
+            var courseRatingTenths =
+                parseCourseRatingTenths(fields[3] as String);
+            if (slope == null || courseRatingTenths == null ||
+                !hasValidCourseRating(courseRatingTenths as Number, totalHoles)) {
+                return null;
+            }
+            loop["slope"] = slope as Number;
+            loop["courseRatingTenths"] = courseRatingTenths as Number;
+        }
+        return loop;
     }
 
     public static function getNineHoleRank(loop as Dictionary, hcpIndex as Number) as Number {
@@ -287,8 +361,76 @@ class NetScoreGolf {
         return true;
     }
 
+    public static function calculateRoundHandicap(
+        handicapIndexTenths as Number,
+        loopA as Dictionary,
+        loopB as Dictionary?,
+        totalHoles as Number
+    ) as Dictionary {
+        var slopeAValue = loopA["slope"];
+        var ratingAValue = loopA["courseRatingTenths"];
+        var isCombinedNine = totalHoles == 18 &&
+            (loopA["totalHoles"] as Number) == 9;
+        if (!(slopeAValue instanceof Number) ||
+            !(ratingAValue instanceof Number)) {
+            return {
+                "configured" => false,
+                "handicap" => ScoreCalculator.roundToNearest(handicapIndexTenths, 10)
+            };
+        }
+
+        var slopeTenths = (slopeAValue as Number) * 10;
+        var courseRatingTenths = ratingAValue as Number;
+        var par = 0;
+        var holesA = loopA["holes"] as Array;
+        for (var i = 0; i < holesA.size(); i++) {
+            par += (holesA[i] as Dictionary)["par"] as Number;
+        }
+
+        if (isCombinedNine) {
+            if (loopB == null) {
+                return {
+                    "configured" => false,
+                    "handicap" => ScoreCalculator.roundToNearest(handicapIndexTenths, 10)
+                };
+            }
+            var selectedLoopB = loopB as Dictionary;
+            var slopeBValue = selectedLoopB["slope"];
+            var ratingBValue = selectedLoopB["courseRatingTenths"];
+            if (!(slopeBValue instanceof Number) ||
+                !(ratingBValue instanceof Number)) {
+                return {
+                    "configured" => false,
+                    "handicap" => ScoreCalculator.roundToNearest(handicapIndexTenths, 10)
+                };
+            }
+            slopeTenths = ((slopeAValue as Number) +
+                (slopeBValue as Number)) * 5;
+            courseRatingTenths += ratingBValue as Number;
+            var holesB = selectedLoopB["holes"] as Array;
+            for (var holeIndex = 0; holeIndex < holesB.size(); holeIndex++) {
+                par += (holesB[holeIndex] as Dictionary)["par"] as Number;
+            }
+        }
+
+        var handicap = (totalHoles == 9) ?
+            ScoreCalculator.calculateNineHoleCourseHandicap(
+                handicapIndexTenths,
+                slopeTenths,
+                courseRatingTenths,
+                par
+            ) :
+            ScoreCalculator.calculateCourseHandicap(
+                handicapIndexTenths,
+                slopeTenths,
+                courseRatingTenths,
+                par
+            );
+        return { "configured" => true, "handicap" => handicap };
+    }
+
     public static function createRound(course as Dictionary, loopA as Dictionary, loopB as Dictionary?, totalHoles as Number, handicap as Number) as Dictionary {
-        if ((totalHoles != 9 && totalHoles != 18) || handicap < -54 || handicap > 54 ||
+        if ((totalHoles != 9 && totalHoles != 18) || handicap < -150 || handicap > 150 ||
             (totalHoles == 9 && (loopA["totalHoles"] as Number) != 9) ||
             (totalHoles == 18 &&
                 ((loopA["totalHoles"] as Number) == 18 && loopB != null ||
@@ -300,6 +442,9 @@ class NetScoreGolf {
             !hasValidCombinedIndexes(loopA, loopB as Dictionary)) {
             throw new Lang.InvalidValueException("Combined loop indexes must cover 1 to 18");
         }
+        var configuredNineHoleRatings = totalHoles == 9 &&
+            (loopA["slope"] instanceof Number) &&
+            (loopA["courseRatingTenths"] instanceof Number);
         var localNineHoleIndexes = totalHoles == 18 &&
             (loopA["totalHoles"] as Number) == 9 &&
             usesLocalNineHoleIndexes(loopA, loopB as Dictionary);
@@ -324,7 +469,8 @@ class NetScoreGolf {
             var strokeRank = 0;
             if (totalHoles == 9) {
                 hcpIndex = sourceHole["outIndex"] as Number;
-                strokeRank = hcpIndex;
+                strokeRank = configuredNineHoleRatings ?
+                    getNineHoleRank(loopA, hcpIndex) : hcpIndex;
             } else if ((loopA["totalHoles"] as Number) == 9) {
                 hcpIndex = (i < 9) ?
                     sourceHole["outIndex"] as Number :
@@ -365,6 +511,9 @@ class NetScoreGolf {
             "currentHole" => 0,
             "completed" => false
         };
+        if (configuredNineHoleRatings) {
+            round["handicapHoleCount"] = 9;
+        }
         Storage.setValue("activeRound", round as Application.Storage.ValueType);
         return round;
     }
@@ -385,6 +534,47 @@ class NetScoreGolf {
         return 18;
     }
 
+    public static function getLastHandicapIndexTenths() as Number {
+        var storedTenths = Storage.getValue("lastHandicapIndexTenths");
+        if (storedTenths instanceof Number) {
+            var handicapIndexTenths = storedTenths as Number;
+            if (handicapIndexTenths >= -540 && handicapIndexTenths <= 540) {
+                return handicapIndexTenths;
+            }
+        }
+        return 200;
+    }
+
+    public static function saveLastHandicapIndexTenths(handicapIndexTenths as Number) as Void {
+        if (handicapIndexTenths >= -540 && handicapIndexTenths <= 540) {
+            Storage.setValue(
+                "lastHandicapIndexTenths",
+                handicapIndexTenths as Application.Storage.ValueType
+            );
+        }
+    }
+
+    public static function getLastPlayingHandicap() as Number {
+        var storedValue = Storage.getValue("lastPlayingHandicap");
+        if (storedValue instanceof Number) {
+            var handicap = storedValue as Number;
+            if (handicap >= -54 && handicap <= 54) {
+                return handicap;
+            }
+        }
+        return getLastHandicap();
+    }
+
+    public static function saveLastPlayingHandicap(handicap as Number) as Void {
+        if (handicap >= -54 && handicap <= 54) {
+            Storage.setValue(
+                "lastPlayingHandicap",
+                handicap as Application.Storage.ValueType
+            );
+            Storage.setValue("lastHandicap", handicap as Application.Storage.ValueType);
+        }
+    }
+
     public static function saveLastHandicap(handicap as Number) as Void {
         if (handicap >= -54 && handicap <= 54) {
             Storage.setValue("lastHandicap", handicap as Application.Storage.ValueType);
@@ -396,11 +586,19 @@ class NetScoreGolf {
     }
 
     public static function completeRound(round as Dictionary) as Void {
-        var totals = ScoreCalculator.calculateRoundTotals(
-            round["holes"] as Array,
-            round["strokes"] as Array,
-            round["handicap"] as Number
-        );
+        var handicapHoleCount = round["handicapHoleCount"];
+        var totals = (handicapHoleCount instanceof Number) ?
+            ScoreCalculator.calculateRoundTotalsWithHandicapHoles(
+                round["holes"] as Array,
+                round["strokes"] as Array,
+                round["handicap"] as Number,
+                handicapHoleCount as Number
+            ) :
+            ScoreCalculator.calculateRoundTotals(
+                round["holes"] as Array,
+                round["strokes"] as Array,
+                round["handicap"] as Number
+            );
         round["totalGrossStrokes"] = totals["gross"] as Number;
         round["totalNetStrokes"] = totals["net"] as Number;
         round["totalPoints"] = totals["points"] as Number;
